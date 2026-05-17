@@ -21,12 +21,15 @@ bool chewingLock = false;
 unsigned long motionStartMs = 0;
 unsigned long lastChewMs = 0;
 int chewEventDisplay = 0;
+int speechEventDisplay = 0;
 
 const float FAST_ENV_ALPHA = 0.25f;  
 const float SLOW_ENV_ALPHA = 0.012f; 
 const float THRESH_K = 1.4f;         
 const float MIN_THRESHOLD = 8.0f;    
-const int REFRACTORY_MS = 450;       
+const int REFRACTORY_MS = 450;
+const int SPEECH_MIN_MS = 120;
+const int SPEECH_LONG_MS = 800;
 
 unsigned long lastSampleUs = 0;
 unsigned long lastSerialMs = 0; // 新增：用于控制串口发送频率
@@ -70,15 +73,24 @@ void loop() {
       if (duration >= 15 && duration <= 500 && (nowMs - lastChewMs > REFRACTORY_MS) && !chewingLock) {
         lastChewMs = nowMs;
         chewEventDisplay = 100; // 适配 Python，给一个 100 的脉冲即可
+      } else if (duration >= SPEECH_MIN_MS) {
+        speechEventDisplay = 100;
       }
       inMotion = false;
       chewingLock = false;
     }
 
-    if (inMotion && (nowMs - motionStartMs > 800)) chewingLock = true;
+    if (inMotion && (nowMs - motionStartMs > SPEECH_LONG_MS)) {
+      chewingLock = true;
+      speechEventDisplay = 100;
+    }
     if (chewEventDisplay > 0) {
       chewEventDisplay -= 5; 
       if (chewEventDisplay < 0) chewEventDisplay = 0;
+    }
+    if (speechEventDisplay > 0) {
+      speechEventDisplay -= 3;
+      if (speechEventDisplay < 0) speechEventDisplay = 0;
     }
 
     // ==========================================
@@ -89,7 +101,8 @@ void loop() {
       Serial.print(hp); Serial.print(",");
       Serial.print(chewScore); Serial.print(",");
       Serial.print(threshold); Serial.print(",");
-      Serial.println(chewEventDisplay);
+      Serial.print(chewEventDisplay); Serial.print(",");
+      Serial.println(speechEventDisplay);
     }
   }
 }

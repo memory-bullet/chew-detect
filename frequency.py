@@ -20,6 +20,7 @@ data_hp = deque([0.0] * MAX_POINTS, maxlen=MAX_POINTS)
 data_score = deque([0.0] * MAX_POINTS, maxlen=MAX_POINTS)
 data_thresh = deque([0.0] * MAX_POINTS, maxlen=MAX_POINTS)
 data_event = deque([0.0] * MAX_POINTS, maxlen=MAX_POINTS)
+data_speech = deque([0.0] * MAX_POINTS, maxlen=MAX_POINTS)
 
 # --- 系统控制与频率计算变量 ---
 is_running = True
@@ -29,6 +30,7 @@ csv_writer = None
 record_start_time = 0
 
 last_event_val = 0
+last_speech_time = 0
 last_chew_time = 0
 current_cpm = 0.0
 # 用一个队列保存最近 3 次的瞬时频率，用来做平滑平均，防止数值乱跳
@@ -37,7 +39,7 @@ cpm_buffer = deque(maxlen=3)
 # --- 1. 后台读取串口与频率计算线程 ---
 def serial_reader():
     global is_running, is_recording, csv_file, csv_writer, record_start_time
-    global last_event_val, last_chew_time, current_cpm, cpm_buffer
+    global last_event_val, last_speech_time, last_chew_time, current_cpm, cpm_buffer
     
     try:
         ser = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=0.1)
@@ -50,14 +52,17 @@ def serial_reader():
                     continue
                 
                 parts = line.split(',')
-                if len(parts) == 4:
+                if len(parts) >= 4:
                     try:
                         hp_val = float(parts[0])
                         score_val = float(parts[1])
                         thresh_val = float(parts[2])
                         event_val = float(parts[3])
+                        speech_val = float(parts[4]) if len(parts) >= 5 else 0.0
                         
                         now = time.time()
+                        if speech_val > 0:
+                            last_speech_time = now
                         
                         # --- 核心：频率计算逻辑 ---
                         # 检测脉冲上升沿 (从 0 变成大于 0)
@@ -87,11 +92,12 @@ def serial_reader():
                         data_score.append(score_val)
                         data_thresh.append(thresh_val)
                         data_event.append(event_val)
+                        data_speech.append(speech_val)
                         
                         # 如果处于录制状态，写入 CSV（多加一列 CPM）
                         if is_recording and csv_writer is not None:
                             elapsed_time = round(now - record_start_time, 3)
-                            csv_writer.writerow([elapsed_time, hp_val, score_val, thresh_val, event_val, round(current_cpm, 1)])
+                            csv_writer.writerow([elapsed_time, hp_val, score_val, thresh_val, event_val, speech_val, round(current_cpm, 1)])
                             
                     except ValueError:
                         pass
@@ -110,6 +116,8 @@ fig.canvas.manager.set_window_title('Mastication Real-time Analysis')
 # 在画面正上方添加一个大字号的文本，用于实时显示频率
 text_cpm = fig.text(0.5, 0.94, '咀嚼频率: 0.0 CPM (等待动作...)', 
                     fontsize=16, fontweight='bold', ha='center', color='darkred')
+text_speech = fig.text(0.5, 0.90, '说话/非咀嚼干扰: 未触发',
+                       fontsize=12, fontweight='bold', ha='center', color='gray')
 
 line_hp, = ax1.plot(data_hp, color='gray', label='Vibration (HPF)')
 ax1.set_ylim(-150, 150)
@@ -121,6 +129,7 @@ ax1.grid(True, linestyle='--', alpha=0.5)
 line_score, = ax2.plot(data_score, color='blue', label='Chew Score')
 line_thresh, = ax2.plot(data_thresh, color='red', linestyle='--', label='Threshold')
 line_event, = ax2.plot(data_event, color='green', linewidth=2, label='Chew Event')
+line_speech, = ax2.plot(data_speech, color='orange', linewidth=2, label='Speech / Non-chew')
 ax2.set_ylim(-10, 120)
 ax2.set_title('Detection Algorithm')
 ax2.set_xlabel('Time (Frames)')
@@ -144,7 +153,7 @@ def start_record(event):
         csv_file = open(filename, mode='w', newline='')
         csv_writer = csv.writer(csv_file)
         # 表头增加了 Frequency(CPM) 列
-        csv_writer.writerow(["Time(s)", "HPF_Vibration", "Chew_Score", "Dynamic_Threshold", "Event_Trigger", "Frequency(CPM)"])
+        csv_writer.writerow(["Time(s)", "HPF_Vibration", "Chew_Score", "Dynamic_Threshold", "Event_Trigger", "Speech_or_NonChew", "Frequency(CPM)"])
         
         record_start_time = time.time()
         is_recording = True
@@ -178,6 +187,7 @@ def update(frame):
     line_score.set_ydata(data_score)
     line_thresh.set_ydata(data_thresh)
     line_event.set_ydata(data_event)
+    line_speech.set_ydata(data_speech)
     
     # 动态更新顶部的频率文字
     if current_cpm > 0:
@@ -186,8 +196,15 @@ def update(frame):
     else:
         text_cpm.set_text('咀嚼频率: 0.0 CPM (停止或等待)')
         text_cpm.set_color('darkred')
+
+    if time.time() - last_speech_time < 1.0:
+        text_speech.set_text('说话/非咀嚼干扰: 检测到传感器响应')
+        text_speech.set_color('darkorange')
+    else:
+        text_speech.set_text('说话/非咀嚼干扰: 未触发')
+        text_speech.set_color('gray')
         
-    return line_hp, line_score, line_thresh, line_event, text_cpm
+    return line_hp, line_score, line_thresh, line_event, line_speech, text_cpm, text_speech
 
 ani = animation.FuncAnimation(fig, update, interval=30, blit=False, cache_frame_data=False)
 
